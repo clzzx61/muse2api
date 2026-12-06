@@ -58,19 +58,17 @@ htmlcov/
 Thumbs.db
 desktop.ini
 
-# ──────────────── Camoufox / Playwright 缓存（如果主人保留浏览器路径残留）────────────────
+# ──────────────── 浏览器自动化工具的缓存 ────────────────
 .camoufox/
 .playwright/
-chatgpt_reg_*
 
 # ──────────────── 节点与前端缓存 ────────────────
 node_modules/
 webui/frontend/node_modules/
 webui/frontend/legacy_static_backup/
-openai-sentinel-demo/
 .playwright-mcp/
 
-# ──────────────── 工作流追踪文件（如果主人启过 AUTH_TRACE_DUMP=1）────────────────
+# ──────────────── 运行过程产生的追踪文件 ────────────────
 outputs/
 auth_trace_*.jsonl
 

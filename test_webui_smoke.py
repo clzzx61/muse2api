@@ -26,19 +26,19 @@ def test_mail_provider_otp_formats():
     empty_4173 = json.dumps({"email": "test@icloud.com", "message": None})
     assert parse_relay_html(empty_4173) == []
 
-    # 3) 本地 4173：若最新一封是旧 OpenAI 邮件，应严格忽略，防止共用邮箱串码
-    openai_4173 = json.dumps({
+    # 3) 本地 4173：若最新一封是别的站点的验证码邮件，应严格忽略，防止共用邮箱串码
+    other_site_4173 = json.dumps({
         "email": "test@icloud.com",
         "message": {
             "id": "m-old",
-            "subject": "Your ChatGPT code is 999999",
-            "sender": "noreply@tm.openai.com",
+            "subject": "Your ExampleSite code is 999999",
+            "sender": "noreply@examplesite.com",
             "code": "999999",
-            "bodyText": "Your OpenAI verification code is 999999",
+            "bodyText": "Your ExampleSite verification code is 999999",
             "receivedAt": "2026-11-16T11:00:00.000Z",
         },
     })
-    assert parse_relay_html(openai_4173) == []
+    assert parse_relay_html(other_site_4173) == []
 
     # 4) 本地 4173：收到 Muse / Meta 验证码邮件，准确提取
     muse_4173 = json.dumps({

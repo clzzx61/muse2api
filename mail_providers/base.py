@@ -16,7 +16,7 @@
                → 决定 registrar 要不要 claim / mark_done / release
 
     ephemeral  地址是不是"每次都新造一个"
-               → 决定 OpenAI 把它当新号还是老号
+               → 决定目标站点把它当新号还是老号
                → ephemeral=False 的固定地址可能被路由到
                  page_type='login_password'，需要密码才能过
 
@@ -29,8 +29,8 @@
         Gmail / 通用 IMAP     True    False     同 Outlook
         iCloud relay 中转     False   False     固定地址但无密码 ⚠️
 
-    ⚠️ 最后一行是上次 iCloud 失败的根因：pooled=False 让它避开了号池逻辑，
-       但 ephemeral=False 意味着 OpenAI 会当老号处理 → 要密码 → 401。
+    ⚠️ 最后一行最容易出问题：pooled=False 让它避开了号池逻辑，
+       但 ephemeral=False 意味着会被当老号处理 → 要密码 → 无法通过。
        只用单个 pooled 属性表达不了这个差异，所以拆成两个。
 """
 from __future__ import annotations
@@ -190,7 +190,7 @@ class MailProvider(ABC):
     pooled: bool = False                 # 是否从号池 claim
     ephemeral: bool = False              # 地址是否每次新建
 
-    # "OpenAI 说这个邮箱已经注册过了" 算不算失败。
+    # "目标站点说这个邮箱已经注册过了" 算不算失败。
     #   False（默认）想注册新号却撞上老号 → 这个号没用了，标记失败
     #   True          本来就是买的老号，走 passwordless_login 拿 token
     #                 才是正常流程，不该判失败
@@ -243,11 +243,11 @@ class MailProvider(ABC):
     ) -> Optional[str]:
         """瞄一眼收件箱里【是不是已经有】本轮的码，没有就返回 None。
 
-        为什么要有这个（2026-08-08 实测 <测试号>@<自建域>）：
-            get_auth_url 会带 login_hint=<邮箱>（auth_flow.py:1662），OpenAI
-            一看到就【抢跑发码】，比我们正式提交邮箱早整整 20 秒。之后每个
-            环节再各补一封，一轮 challenge 能收到 3 封【码完全一样】的信。
-            调用方先 peek 一下，命中就不用再喊服务端发第三封了。
+        为什么要有这个：
+            打开登录页时地址里会带上邮箱（login_hint），目标站点
+            一看到就【提前发码】，比正式提交邮箱早不少时间。之后每个
+            环节再各补一封，一轮下来能收到几封【码完全一样】的信。
+            调用方先 peek 一下，命中就不用再喊服务端重复发了。
 
         和 wait_for_otp 的三点区别，缺一不可：
             1. 不阻塞死等 —— wait_for_otp 有 `timeout=max(timeout,60)` 的下限，

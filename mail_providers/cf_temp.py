@@ -6,12 +6,12 @@
   - 从 raw 字段抽 OTP，严格过滤 hex 颜色 / 邮箱地址 / 时间戳
 
 能力：pooled=False（自己造地址，不走号池）
-      ephemeral=True（每次新地址 → OpenAI 始终当新号，这是 CF 能跑通的根因）
+      ephemeral=True（每次新地址 → 目标站点始终当新号）
 
-主人需要：
+使用前需要配置：
     api_url          Worker HTTPS 地址（如 https://mail.example.com）
     admin_token      Worker 配置的 ADMIN_PASSWORDS
-    domain           主人配的 catch-all 域名（如 example.com）
+    domain           catch-all 收件域名（如 example.com）
 
 本文件由 mail_cf.py 迁移而来，取件逻辑逐字保留未改。
 mail_cf.py 现为转发壳，旧 import 路径继续可用。
@@ -60,7 +60,7 @@ class CFTempEmailProvider(MailProvider):
     kind = "cf_temp"
     display_name = "CF Worker 临时邮箱"
     pooled = False         # 地址自己造，无限量，不走号池
-    ephemeral = True       # 每次新地址 → OpenAI 永远当新号
+    ephemeral = True       # 每次新地址 → 目标站点永远当新号
 
     line_segments = 0      # 不支持导入
     import_hint = ""
@@ -188,8 +188,8 @@ class CFTempEmailProvider(MailProvider):
     def _mail_epoch(mail: dict) -> Optional[float]:
         """把邮件的 created_at 解析成 epoch 秒；解析不出来返回 None。
 
-        CF Worker 给的是【UTC】裸时间串（'2026-08-08 05:51:41'，不带时区），
-        主人本地是 UTC+8 —— 当成本地时间解析会整整差 8 小时，那 issued_after
+        CF Worker 给的是【UTC】裸时间串（'2026-08-08 05:51:41'，不带时区）。
+        如果本机不是 UTC 时区，当成本地时间解析会差出相应的时差，那 issued_after
         就永远比不过了。所以必须显式按 UTC 解释。
         """
         raw = (mail.get("created_at") or "").strip()
@@ -214,10 +214,10 @@ class CFTempEmailProvider(MailProvider):
     def create_mailbox(self) -> str:
         """创建一个新邮箱：POST /admin/new_address，拿 JWT。
 
-        关键参数（来自 any-auto-register 实战）：
+        关键参数：
           enablePrefix=True   必须，否则部分部署会返回 400
           name=<10位随机>     邮箱前缀
-          domain=<主人域名>   catch-all 收件域
+          domain=<收件域名>   catch-all 收件域
         """
         local = _gen_local_part(self._rng, length=10)
         payload = {
@@ -330,10 +330,9 @@ class CFTempEmailProvider(MailProvider):
 
         # 起始 seen_ids：当前邮箱里已有的邮件 id（避免被旧邮件污染）
         #
-        # ★ issued_after 必须当真（2026-08-08 修）：以前这个参数收下就扔了，只靠
+        # ★ issued_after 必须当真：以前这个参数收下就扔了，只靠
         #   「进来时拍张快照、之后的才算新信」。碰上【邮件比我们开始等更早落地】的
-        #   场景就必死 —— 绑 2FA 时 OpenAI 在 authorize/continue 那一刻当场就把码发了
-        #   （实测 run 4067171c0a62：信 05:51:40 到，我们 05:51:40 才开始等），
+        #   场景就会失败 —— 目标站点在流程的某一步会当场把码发出来，
         #   于是这封正主被快照当成旧信吞掉，干等到超时。
         #   现在：只有【早于 issued_after】的信才算旧信；issued_after 之后到的信
         #   哪怕已经躺在收件箱里，也照样认。时间戳读不出来的按旧信处理（保守，

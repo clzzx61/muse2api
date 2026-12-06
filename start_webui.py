@@ -41,6 +41,26 @@ if _VENV_SITE.is_dir() and str(_VENV_SITE) not in sys.path:
     sys.path.insert(0, str(_VENV_SITE))
 
 
+def _find_system_python() -> str:
+    """在系统的可执行文件搜索路径里找一个真实的 Python，跳过 WindowsApps 占位符。
+
+    逐个目录查找，而不是只取第一个匹配项：Windows 上占位程序所在的目录
+    常常排在前面，只取第一个会一直停在占位程序上。
+    找不到返回空字符串。不写死任何安装路径，换一台电脑同样适用。
+    """
+    import os
+
+    for folder in (os.environ.get("PATH") or "").split(os.pathsep):
+        base = Path(folder.strip().strip('"'))
+        if not folder.strip() or "WindowsApps" in folder or not base.is_dir():
+            continue
+        for name in ("python.exe", "python3.exe", "python"):
+            cand = base / name
+            if cand.is_file():
+                return str(cand)
+    return ""
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1", help="监听地址 (默认 127.0.0.1)")
@@ -58,15 +78,12 @@ def main():
         print("[!] 缺少依赖，正在安装到项目内 .venv ...")
         import subprocess
         py = sys.executable
-        # 若当前解释器就是 WindowsApps 占位符，改用真实 Python。
+        # 若当前解释器是 WindowsApps 占位符（运行后只会打开应用商店），改用系统里真实的 Python。
         if "WindowsApps" in py:
             import shutil
-            real = shutil.which("python") or ""
-            for cand in (r"D:\Program Files (x86)\Python313\python.exe",
-                         r"C:\Python313\python.exe", real):
-                if cand and "WindowsApps" not in cand and Path(cand).is_file():
-                    py = cand
-                    break
+            py = _find_system_python()
+            if not py:
+                raise SystemExit("[X] 没有找到可用的 Python，请先安装 Python 3.10+ 并勾选加入 PATH")
         venv_dir = ROOT / ".venv"
         if not (venv_dir / "Scripts" / "python.exe").is_file():
             subprocess.check_call([py, "-m", "venv", str(venv_dir)])

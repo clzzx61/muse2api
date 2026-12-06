@@ -11,16 +11,10 @@ if "%BASE_DIR:~-1%"=="\" set "BASE_DIR=%BASE_DIR:~0,-1%"
 for %%I in ("%BASE_DIR%\..") do set "PARENT_DIR=%%~fI"
 set "ICLOUD_DIR=%PARENT_DIR%\icloud"
 
-:: 0. 选择真实 Python（跳过 WindowsApps 占位符）+ 项目内依赖
+:: 0. 选择可用的 Python：先找项目内的运行环境，再找系统里的 Python
+::    （跳过 WindowsApps 目录下的占位程序，它运行后只会打开应用商店）
 set "PYEXE="
-for %%P in (
-    "%BASE_DIR%\.venv\Scripts\python.exe"
-    "D:\Program Files (x86)\Python313\python.exe"
-    "C:\Python313\python.exe"
-    "C:\Python312\python.exe"
-) do (
-    if not defined PYEXE if exist %%~P set "PYEXE=%%~P"
-)
+if exist "%BASE_DIR%\.venv\Scripts\python.exe" set "PYEXE=%BASE_DIR%\.venv\Scripts\python.exe"
 if not defined PYEXE (
     for /f "delims=" %%P in ('where python 2^>nul ^| findstr /v /i "WindowsApps"') do (
         if not defined PYEXE set "PYEXE=%%P"

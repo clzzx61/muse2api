@@ -1,86 +1,26 @@
-"""iCloud 隐藏邮箱 + HTML 中转取件 provider。
+"""iCloud 隐藏邮箱 + 中转页面取件 provider。
 
-主人手上的形态：
-    邮箱      example-alias@icloud.com         （iCloud「隐藏我的邮件」生成的别名）
-    中转链接  https://mail.ai1998.xyz/messages/<token>/<email>
+使用形态：
+    邮箱      example-alias@icloud.com   （iCloud「隐藏我的邮件」生成的别名）
+    中转链接  https://<中转站>/pickups/<token>/<email>
 
-中转站是第三方部署的 HTML 页面，**没有 JSON 接口**（试过 ?format=json，
-还是吐 HTML），所以取码只能从 HTML 里抠。
+中转站是第三方部署的页面，取件方式没有统一标准。这个模块支持三类形态，
+运行时自动判别，不写死某一家：
 
-⚠️ 中转站不止一家，取件方式各写各的（实测已遇到 3 家）。主人买号是一批一批买的，
-   不同批次可能来自不同中转商，所以这里**几种形态都要认**，自动判别，不能写死一种。
+    · 纯文本页面：正文直接在页面标签里，时间是页面所在时区的墙上时间
+    · 原始邮件页面：页面里嵌着整封邮件的原始内容，时间带时区
+    · 接口形式：页面本身是空壳，真正的邮件由页面脚本向接口请求，
+      协议是从页面脚本里分析出来的（见 _load）
 
-   ⚠️ 2026-08-12 起**取件源也不再按链接形状判**（原来「有 #email=&key= ⇒
-      走 /api/pickup/messages」的假设害惨了两家，见文末「四家实测」）。
-      现在是**探测**：先拉原始链接，页面自带信就用；没有就从页面自己写的
-      接口地址里挖候选逐个试，谁出货用谁，认准后记住。见 `_load`。
-
-   下面几种形态只作背景记录，代码里**不依赖**它们：
-
-   版式 A（mail.ai1998.xyz）—— 纯文本正文，本地时区时间
-       <article class="mail-card">
-         <span class="subject">New sign-in to your OpenAI account</span>
-         <span class="date">2026-08-04 09:19:36</span>
-         <div class="meta">发件人：noreply_at_tm_openai_com_...@icloud.com</div>
-         <pre class="body">正文……</pre>
-       </article>
-
-   版式 B（icloud-api.top）—— 正文是**整封原始 HTML**，RFC2822 UTC 时间
-       <div class="card">
-         <div class="fr">ChatGPT &lt;otp_at_tm1_openai_com_...@icloud.com&gt;</div>
-         <div class="su">ChatGPT の一時的な認証コード</div>
-         <div class="dt">Tue, 04 Aug 2026 06:29:52 +0000</div>
-         <div class="bd"><html>…整封邮件…</html></div>
-       </div>
-
-   A / B 默认都只给最新一封，要全部得带参数：A 用 ?all=1，B 用 ?n=10。
-   实测两家都容忍对方的参数（多余的会被忽略），所以两个一起带，
-   不用先探测是哪家。
-
-   形态 C（flysms.xyz）—— **纯 JSON 接口，没有 HTML 可抠**（2026-08-07 新增）
-       链接长这样，注意参数在 `#` 后面：
-           https://flysms.xyz/icloud/pickup#email=xxx%40icloud.com&key=tok_xxx
-
-       `#` 后面的内容**浏览器不会发给服务器**，所以直接 GET 这个地址只拿得到
-       一个 339 字节的 React 空壳，一封信都没有 —— A / B / 兜底三个解析器
-       全都扫不到东西（主人 2026-08-07 遇到的就是这个）。真正取信的是页面里
-       JS 自己发的那个请求，协议是从它的 bundle 里挖出来的：
-
-           GET  <base>/api/pickup/messages?limit=20
-           Accept:          application/json
-           Authorization:   Bearer <key>
-           X-Mailbox-Email: <email>
-
-       返回 {"email","scope","revision","messages":[…],"nextCursor"}，
-       每封信有 uid / from / to / date / subject / preview / hasAttachments。
-
-       ✅ 这条路比抠 HTML 稳得多：
-          · `uid` 是**真正的邮件 ID**。A / B 只能拿「时间+主题」凑指纹，
-            而 OpenAI 连发几封验证码时这两项几乎一模一样，最容易撞车。
-          · `date` 是带 Z 的 ISO8601 **绝对时间**，防旧码的时间窗从此可靠
-            （版式 A 那个「本机时区墙上时间」的坑在这里不存在）。
-          · `from` 是**真实发件人** noreply@tm.openai.com，
-            不是中转站改写过的 noreply_at_tm_openai_com_xxx@icloud.com。
-
-       ⚠️ **uid 顺序和时间顺序对不上**（实测 uid …116 比 …118 还新）。
-          所以 uid 只能当指纹，排序和时间窗一律认 `date`。
-       ⚠️ 正文只有 `preview`（截断的纯文本），没有取全文的接口。OpenAI 的
-          验证码都在正文开头，实测日/英两种模板都取得到；哪天模板把码挪到
-          很靠后，这里要另想办法。
+取件流程（见 `_load`）：
+    先拉原始链接，页面自带信就直接用；没有的话从页面自己引用的脚本里
+    找出候选接口地址，逐个尝试，谁返回邮件就用谁。
 
 能力：pooled=True     一批号导进号池，一个一个 claim（每个号自带取件链接）
       ephemeral=False 地址固定不变 ⚠️
 
-⚠️ ephemeral=False 的实际表现（实测 2026-08-04）：
-   同一个地址第二次跑时，OpenAI 认出它是老号，流程走
-   `检测到已有账号 → passwordless_login`。好消息是它**不要密码**，
-   发邮件验证码就能过，所以能拿到 token；但这意味着这类号是
-   「登录已有账号」而不是「注册新账号」。
-   （base.py docstring 第 30 行原本担心会走 login_password 要密码
-     导致 401 —— 实测没有，走的是 passwordless_login。）
-
-   ⚠️ 因此 registrar 里 classify_error 把「已有账号」判为 account 类
-   失败是不适用于本 provider 的 —— 见下面 accepts_existing_account。
+注意：地址固定的邮箱再次使用时，目标站点会认出它是已有账号。
+      接码流程仍然可用，但这属于「登录已有账号」而不是「注册新账号」。
 """
 from __future__ import annotations
 
@@ -117,17 +57,13 @@ _FROM_HINTS = (
 #
 # 不引 bs4（项目没这个依赖，不想为一个 provider 加）。
 #
-# ⚠️ 2026-08-11 起**不再认模板**。原来给 mail.ai1998.xyz / icloud-api.top
-#    各写了一套标签正则（_A_* / _B_*），实践证明这条路走不通：
-#      · 卖邮箱的每家模板都不一样，来一家加一家，永远追不上；
-#      · 同一家还会悄悄改版 —— mail.ai1998.xyz 把 <pre class="body">
-#        换成 <div class="body body-rich">，正文正则当场失效。
-#        更糟的是它**只坏了一半**：mail-card 还在 → 判定成版式 A →
-#        9 封信全部 body=""，兜底又因为"标记还在"永远不触发 →
-#        表现成静默等 60 秒超时，没有任何报错，查了很久。
+# 这里**不按模板解析**。曾经按每家中转站的页面标签各写一套规则，
+# 实践证明走不通：每家模板都不一样，而且同一家也会改版，
+# 改版后规则失效得很隐蔽 —— 页面结构还在、正文取不到，
+# 表现成静默等到超时，没有任何报错。
 #
-#    现在改成**通用扫描**：不认标签、不认字段名、不认语言，只认两个
-#    跨语言恒定的信号（见 _scan_html 的双闸门）。
+# 现在改成**通用扫描**：不认标签、不认字段名、不认语言，只认两个
+# 跨语言恒定的信号（见 _scan_html 的双闸门）。
 _RE_TAG = re.compile(r"<[^>]+>")
 # 中转页里塞的是整封原始邮件 HTML，<style>/<script>/条件注释里全是数字
 # （字号、色值、行高），不清掉会被当成验证码。
@@ -145,7 +81,7 @@ def _html_to_text(s: str, *, split_inline: bool = False) -> str:
     留着的话 extract_otp 会从 CSS 里挖出一个假验证码。
 
     split_inline：额外把 </span> </a> </strong> 这类**行内标签**也当换行。
-        _scan_html 的「独占行」闸门靠行结构判码，而 OpenAI 有的模板把码放在
+        _scan_html 的「独占行」闸门靠行结构判码，而有的邮件模板把码放在
         <span> 里、和邻居文字挤在同一行 → 不切开就会被闸门误杀。
         ⚠️ **默认 False**：_parse_fallback 和别的调用点一个字节都不受影响，
         只有通用扫描器传 True。行内切开对 extract_otp 是有害的（会把
@@ -228,16 +164,15 @@ def _parse_iso8601(s: str) -> Optional[float]:
 def _extract_credentials(url: str) -> dict:
     """从中转链接里**就近**捞出 email 和 access key，不判断这是"哪一家"。
 
-    凭据可能藏在三个地方（实测四家各不相同）：
-        fragment  https://flysms.xyz/icloud/pickup#email=xx&key=tok_xx
-        query     https://ic.youyangai.top/pickup?email=xx&key=tok_xx
-        路径段    https://xx.kdns.fr/pickup/<key>/<email>
-                  https://icloud-api.top/s/<token>/<email>
+    凭据可能藏在三个地方：
+        fragment  https://<站点>/icloud/pickup#email=xx&key=tok_xx
+        query     https://<站点>/pickup?email=xx&key=tok_xx
+        路径段    https://<站点>/pickup/<key>/<email>
 
-    ⚠️ 这里只做「读参数」，**不推断任何取件方式**。谁有 API、走 GET 还是
-       POST、参数叫什么名字，一律由 `_discover_endpoints` 从页面自己吐出来的
-       内容里现挖 —— 老代码栽在「有 email+key ⇒ 一定有 /api/pickup/messages」
-       这个假设上（ic.youyangai 没这个路由，直接 404 判死）。
+    ⚠️ 这里只做「读参数」，**不推断任何取件方式**。谁有接口、走 GET 还是
+        POST、参数叫什么名字，一律由 `_discover_endpoints` 从页面自己吐出来的
+        内容里现挖 —— 不能假设「有 email+key 就一定有某个固定接口」，
+        有的站点没有这个路由，会直接返回 404。
 
     找不到就返回空 dict，取件照样能走（HTML 页面式压根不需要凭据）。
     """
@@ -272,7 +207,6 @@ def _extract_credentials(url: str) -> dict:
 
 # 页面 JS 里自曝的接口路径。中转站的前端总得把自己的接口地址写进 HTML/bundle，
 # 我们就从那儿抄 —— 这样新厂商不用改代码，也不必维护域名清单。
-#   实测挖到的：flysms /api/pickup/messages、ccmkil /api/mailbox/messages
 #
 # ⚠️ 起始处**不要求引号**：打包器常把路径拼起来写，例如
 #       `${`/icloud/`.replace(/\/$/,``)}/api/pickup/messages`
@@ -298,8 +232,8 @@ def _discover_endpoints(html: str, base_url: str, fetch=None) -> list[str]:
     只挖不猜：真没写就一个都不返回（纯 HTML 站本来也不需要接口）。
 
     ⚠️ 两种前端要分开对付：
-       · 服务端渲染的（ccmkil）——接口地址就在 HTML 里，一挖就到。
-       · 单页应用（flysms）——骨架页只有 339 字节，接口地址在外链 bundle 里。
+       · 服务端渲染的 —— 接口地址就在 HTML 里，一挖就到。
+       · 单页应用 —— 骨架页很小，接口地址在外链脚本里。
          所以 HTML 里挖不到时，**跟进它引用的脚本再挖一次**。
          fetch 传 None 就跳过这步（给单元测试用，不发网络请求）。
     """
@@ -348,7 +282,7 @@ def _discover_endpoints(html: str, base_url: str, fetch=None) -> list[str]:
             break
 
     # 候选排序：像接口的排前面，省掉在页面路径上白跑几次请求。
-    # 首轮探测最贵（flysms 实测 6 个候选挨个试要 16 秒，而 OTP 窗口只有 60 秒），
+    # 首轮探测最费时间（候选接口多时要逐个尝试，而验证码的有效期不长），
     # 排序不改变正确性 —— 谁出货还是由 parse_relay_html 说了算。
     def score(u: str) -> tuple:
         low = u.lower()
@@ -370,16 +304,14 @@ def _discover_endpoints(html: str, base_url: str, fetch=None) -> list[str]:
 # 只用两个**跨语言恒定**的信号，两个都满足才算验证码：
 #
 #   闸门① 独占行 `^\s*\d{6}\s*$`
-#       这是**排版信号**不是语义信号。OpenAI 的验证码邮件不管哪种语言，
+#       这是**排版信号**不是语义信号。验证码邮件不管哪种语言，
 #       码都单独占一行（大字号居中那块）。单用会误判发票号 / 促销数字。
 #
-#   闸门② 品牌词 openai / chatgpt 在码的前后窗口内
-#       **商标永远不翻译** —— 实测阿语 `فريق ChatGPT`、泰语 `ทีม ChatGPT`、
-#       俄语 `Команда ChatGPT`、希伯来语 `צוות ChatGPT` 里 ChatGPT 都是原文。
-#       单用会误判中转页自己的页眉页脚（那上面也写着 OpenAI）。
+#   闸门② 品牌词在码的前后窗口内（见 _BRAND）
+#       **商标永远不翻译** —— 各种语言的邮件里品牌名都是原文。
+#       单用会误判中转页自己的页眉页脚（那上面也写着品牌名）。
 #
-# 两个闸门互相盖住对方的漏洞：实测 13 组用例（10 种语言 + 发票 / 促销 /
-# 他站验证码三组噪声）13/13 全对。
+# 两个闸门互相盖住对方的漏洞。
 
 _RE_MAIL_ADDR = re.compile(r"[\w.+-]+@[\w.-]+")
 _RE_CODE6 = re.compile(r"(?<!\d)(\d{6})(?!\d)")
@@ -411,10 +343,10 @@ def _scan_html(text: str) -> list[dict]:
     clean = _html_to_text(text or "", split_inline=True)
     if not clean:
         return []
-    # 邮箱地址先抹掉：中转站把发件人改写成
-    # noreply_at_tm_openai_com_kyedc2002s707v_54tb7719@icloud.com，
+    # 邮箱地址先抹掉：中转站会把发件人改写成
+    # noreply_at_<品牌名>_<随机串>@icloud.com 这种形式，
     # 里面的数字段既满足"独占行"（它自己单独一行）又满足"品牌词"
-    # （地址里就有 openai）—— 双闸门都拦不住，只能提前抹。
+    # （地址里就有品牌名）—— 双闸门都拦不住，只能提前抹。
     clean = _RE_MAIL_ADDR.sub(" ", clean)
 
     # 全页时间戳预扫一遍，两个用途：排除时间串里的数字、给码配最近的前置时间
@@ -824,8 +756,8 @@ class ICloudRelayProvider(MailProvider):
         —— 判定权交给 `parse_relay_html`，不由这里的形态假设决定。
 
         任何失败（404 / 401 / 超时 / 不是 JSON）都只返回空串 = "这条路没走通"，
-        绝不抛致命错误。老代码把 404 判死，结果 ic.youyangai 这种没有该路由、
-        但 HTML 页面完全正常的站被一棒子打死。
+        绝不抛致命错误。不能因为某个接口返回 404 就判定这个链接不可用，
+        有的站点没有接口、但页面内容完全正常。
         """
         cred = self._cred
         email = cred.get("email") or self.email
@@ -840,14 +772,14 @@ class ICloudRelayProvider(MailProvider):
         }
 
         attempts: list[tuple[str, dict, Optional[bytes]]] = []
-        # ① GET + Bearer 头（flysms 那家）
+        # ① GET + Bearer 头
         q = urllib.parse.urlencode({"limit": limit})
         attempts.append((
             f"{api_url}?{q}",
             {**base_hdr, "Authorization": f"Bearer {key}", "X-Mailbox-Email": email},
             None,
         ))
-        # ② POST + JSON 体（ccmkil 那家：{email, access_key, limit}）
+        # ② POST + JSON 体（{email, access_key, limit}）
         if key:
             body = json.dumps(
                 {"email": email, "access_key": key, "key": key, "limit": limit}
@@ -890,7 +822,7 @@ class ICloudRelayProvider(MailProvider):
         之后每轮（3 秒一次）直接走它，不再重复探测。
 
         不管字节从哪来，解析永远只有 `parse_relay_html` 这**一个**入口
-        （内部就是主人说的那两种：JSON 通用扫描 + HTML 通用扫描）。
+        （内部就是两种：JSON 通用扫描 + HTML 通用扫描）。
         """
         # 认准过的源，直接走
         if self._source:
@@ -909,7 +841,7 @@ class ICloudRelayProvider(MailProvider):
         # ⚠️ 判「这条路走通了」的标准是**扫描器真认出了码**，不是"解析返回了
         #    非空列表"。整页兜底（layout=fallback）总会返回一条 otp=None 的
         #    记录，拿它当"有货"会把 _source 锁死在页面上，真正有码的接口
-        #    再也不会被试到（ccmkil 那家就是：骨架页只有示例数据 123456）。
+        #    再也不会被试到（有的站点骨架页里只有示例数据）。
         html = self._fetch()
         msgs = parse_relay_html(html)
         if any(m.get("otp") for m in msgs):
@@ -951,7 +883,7 @@ class ICloudRelayProvider(MailProvider):
         """邮件指纹，防同一封被读两遍。
 
         JSON 接口给了真的 uid，直接用。HTML 版式没有 message id，只能拿
-        时间+主题 凑 —— 而 OpenAI 连发几封验证码时这两项几乎一模一样
+        时间+主题 凑 —— 而目标站点连发几封验证码时这两项几乎一模一样
         （实测 3 封里 2 封同主题、时间差 20 秒），撞车了就会漏读新码。
         又一个该优先走接口的理由。
         """
@@ -1060,7 +992,7 @@ class ICloudRelayProvider(MailProvider):
     def parse_line(cls, line: str) -> dict:
         """email----relay_url
 
-        pooled=False 时用不到，但先写好：主人以后有一批中转链接，
+        pooled=False 时用不到，但先写好：以后有一批中转链接，
         把 pooled 改成 True 就能直接走号池导入。
         """
         parts = [p.strip() for p in (line or "").split("----")]
@@ -1084,7 +1016,7 @@ class ICloudRelayProvider(MailProvider):
         """WebUI「测试连通性」：拉一次，报告实际用上的取件源、看到几封信。
 
         取件源是**探测出来**的（页面本身 / 页面自曝的某个接口），所以只有
-        跑完 _load 才知道。报出来是为了让主人一眼看出这个链接最终走通了没有，
+        跑完 _load 才知道。报出来是为了让人一眼看出这个链接最终走通了没有，
         比等注册跑挂了再翻日志快得多。
         """
         try:
@@ -1108,8 +1040,8 @@ class ICloudRelayProvider(MailProvider):
         newest = msgs[0]
         if newest.get("layout") == "fallback":
             # 通用扫描没提出码才会走到这儿。最常见的原因是"收件箱里暂时
-            # 没有 OpenAI 验证码邮件"（还没发 / 只有别家的信），链接本身
-            # 是好的 —— 不说清楚的话主人会以为链接坏了。
+            # 没有验证码邮件"（还没发 / 只有别的邮件），链接本身
+            # 是好的 —— 不说清楚的话会以为链接坏了。
             return {
                 "ok": True,
                 "message": (

@@ -7,7 +7,7 @@
   3. IMAP 密码登录（兜底）
 
 能力：pooled=True（号池 claim / 用完 mark_dead）
-      ephemeral=False（地址固定，OpenAI 可能当老号处理）
+      ephemeral=False（地址固定，目标站点可能当老号处理）
 
 本文件由 mail_outlook.py 迁移而来，取件逻辑逐字保留未改。
 mail_outlook.py 现为转发壳，旧 import 路径继续可用。
@@ -508,14 +508,14 @@ class OutlookMailProvider(MailProvider):
     """auth_flow / browser_register 通用的 MailProvider 实现。
 
     构造时直接持有 4 段 outlook 凭证，无 DB / 池子。
-    pooled=True 让 auth_flow 在 OpenAI 反欺诈静默拒发 OTP 时 fast-fail，
+    pooled=True 让 auth_flow 在目标站点静默拒发 OTP 时 fast-fail，
     外层 register() 自动 claim 下一个号。
     """
 
     kind = "outlook"
     display_name = "Outlook 接码池"
     pooled = True          # 号是买来的，用完/废了要换下一个
-    ephemeral = False      # 地址固定，OpenAI 可能识别为已有账号
+    ephemeral = False      # 地址固定，目标站点可能识别为已有账号
 
     line_segments = 4
     import_hint = "每行一个：email----password----client_id----refresh_token"

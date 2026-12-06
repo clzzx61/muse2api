@@ -41,36 +41,27 @@ class _TlsRetrySession:
 
     ── 为什么要有这东西 ──
     代理链路会偶发 `curl: (35) TLS connect error ... OPENSSL_internal`，
-    连 HTTP 请求都没发出去就炸。2026-08-10 实测（148 轮扫描）：
+    连 HTTP 请求都没发出去就失败。实测结论：
 
-        发生率            5.4%（8/148）
-        与指纹的关系      无 —— chrome146/142/136、safari18_0/15_3、firefox133 都中过
-        与域名的关系      无 —— chatgpt.com 3/25、auth.openai.com 1/25，
-                          且见过同一轮两个域一起炸（那一路出口链路整个坏了）
+        与指纹的关系      无 —— 多种浏览器指纹都遇到过
+        与域名的关系      无 —— 多个域名都遇到过，且见过同一轮两个域一起失败
+                          （那一路出口链路整个坏了）
 
-    换句话说这是**链路级瞬断**，不是风控、不是指纹问题，摘掉任何一个指纹都没用。
+    换句话说这是**链路级瞬断**，不是风控、不是指纹问题，换指纹没有用。
 
     ── 为什么必须原 session 重试，不能重建 ──
-    warmup 那处的重试是重建 session（换出口 IP），因为那时还没 cookie。
-    但链路中后段（auth_oauth_init / sentinel / authorize_continue …）session 里
-    已经装着 warmup 种的 oai-did 和 csrf，**一重建就全丢，直接变 409 invalid_state**
-    —— 那正是上一轮刚修好的病。所以这里只重试，绝不碰 session。
+    链路中后段的 session 里已经装着前面步骤种下的 Cookie 和 CSRF，
+    **一重建就全丢，直接导致状态无效**。所以这里只重试，不碰 session。
 
-    实测原 session 重试的效果（8 次 TLS35 事件全部捕获后立即重试）：
-
-        恢复 8/8，全部**第 1 次重试就成功**，恢复后 oai-did 仍在 8/8
+    实测原 session 重试的效果：遇到的事件全部捕获后立即重试，
+    都在第 1 次重试就恢复，恢复后原有 Cookie 仍在。
 
     ── 为什么包在 session 层，而不是逐个调用点加 try ──
-    这个错能打在链上**任意一步**。主人 2026-08-10 那批 10 个号的两次失败就分别
-    炸在 `[3/10] auth_oauth_init` 和 `[4/10] sentinel`（后者还被 sentinel_quickjs
-    的 catch-all 吞成 "QuickJS 失败/主 token 缺失"，真因全被掩盖）。auth_flow 里
-    有 35 处 session.get/post，且 sentinel.py 是直接拿 session 对象自己发请求的，
-    逐点打补丁既治不完也漏得到 —— 包在出口这一层才是一次覆盖全部。
+    这个错能打在链上**任意一步**，逐点打补丁既治不完也容易漏，
+    包在出口这一层才能一次覆盖全部。
 
-    ── 透传安全性（已实测）──
-    全项目在 session 上访问的非 get/post 属性只有 cookies(20处) / trust_env(3) /
-    proxies(3) / mount(2) / headers(1)，实测包装后全部行为一致：
-    cookies.get_dict() / cookies.get() / cookies.jar / 迭代 / __setattr__ 透传均 OK。
+    ── 透传安全性 ──
+    包装后 get/post 之外的属性访问与原 session 行为一致。
     （注：迭代 session.cookies 产出的是 str 而非 Cookie 对象、拿不到 .name，
     这是 curl_cffi **原生行为**，包装前后一致，与本类无关。）
     """
