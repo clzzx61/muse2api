@@ -1,0 +1,14 @@
+# Muse2Api 运行依赖：注册流程、管理界面、账号池服务与对外接口
+# 安装到项目内：python -m pip install -r requirements.txt
+
+# HTTP 客户端 + TLS 指纹模拟：保持与浏览器的连接特征一致，
+# 同时提供账号池服务需要的加密连接能力（加密握手所需的 cryptography 会随它一起安装）
+curl-cffi>=0.7.0
+requests>=2.31.0
+
+# 管理界面与对外接口
+fastapi>=0.110.0
+uvicorn[standard]>=0.27.0
+pydantic>=2.5.0
+
+# 重新构建管理界面的前端时才需要 Node.js（见 webui/frontend），运行服务不需要

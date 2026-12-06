@@ -1,0 +1,95 @@
+# ──────────────── 敏感数据（绝对不能提交！）────────────────
+# 注册后的账号凭证 / 接码号池 / OTP 日志
+webui/webui.db
+webui/webui.db-shm
+webui/webui.db-wal
+webui/webui.db-journal
+webui/logs/
+# ⚠️ 2026-08-04 补：手动备份的 *.db.bak 之前没被拦住，
+#    `git add .` 会把整个号池（含已注册凭证）传上 GitHub。
+*.db.bak
+*.db.backup
+*.sqlite
+*.sqlite3
+run.log
+run*.log
+account_*.json
+*.session
+*.token
+
+# Outlook / iCloud 接码号池（如果本地生成或导出）
+mail.txt
+accounts.txt
+outlook_accounts.txt
+icloud_accounts.txt
+*_accounts.txt
+
+# ──────────────── Python ────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.installed.cfg
+*.egg
+
+# 虚拟环境
+.venv/
+venv/
+env/
+ENV/
+
+# ──────────────── 测试 / 临时 ────────────────
+/tmp/
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# ──────────────── IDE ────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ──────────────── OS ────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ──────────────── Camoufox / Playwright 缓存（如果主人保留浏览器路径残留）────────────────
+.camoufox/
+.playwright/
+chatgpt_reg_*
+
+# ──────────────── 节点与前端缓存 ────────────────
+node_modules/
+webui/frontend/node_modules/
+webui/frontend/legacy_static_backup/
+openai-sentinel-demo/
+.playwright-mcp/
+
+# ──────────────── 工作流追踪文件（如果主人启过 AUTH_TRACE_DUMP=1）────────────────
+outputs/
+auth_trace_*.jsonl
+
+# ──────────────── 配置覆盖（用户本地配置不进 repo）────────────────
+config.local.json
+.env
+.env.local
+secrets.json
+proxies*.txt
+codes*.txt
+
+# 只读参考用的第三方仓库（不进入版本管理）
+_ref/
+
+# 账号池服务生成的结果文件
+webui/media/
+
+# 本机代理链路配置：含代理账号与密码，不进入仓库（与本文件已有的代理文件规则一致）
+cliproxy-jp-chain.yaml
+
+# 其他工具留下的本地缓存文件，不属于本项目
+cache.db
